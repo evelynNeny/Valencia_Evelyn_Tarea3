@@ -1,96 +1,151 @@
-Tarea 2 – Automatización CI/CD y control de entrega
+Tarea 3 – Contenedores Docker, parametrización y recuperación de versiones
+
+Estudiante: Evelyn Valencia
+Proyecto: Portal de pedidos – Comercial Andina
+
 1. Objetivo
 
-Implementar comprobaciones automáticas en el portal de pedidos de Comercial Andina mediante GitHub Actions, incorporando un modo de mantenimiento y una validación de disponibilidad antes de autorizar la entrega de la aplicación.
+Implementar y desplegar dos versiones de una aplicación mediante contenedores Docker, utilizando una misma imagen parametrizada mediante variables de entorno.
 
-2. Implementación del modo de mantenimiento
+Se implementó la ruta HTTP /pedidos/limite, que permite consultar el límite de pedidos según la versión de la aplicación y la configuración del entorno.
 
-Se incorporó la variable de entorno MAINTENANCE_MODE en la aplicación Python.
+2. Implementación
 
-La ruta /salud presenta los siguientes comportamientos:
+Se desarrollaron dos versiones:
 
-Configuración	Código HTTP	Estado
-false	200	activo
-No definida	200	activo
-true	503	mantenimiento
-3. Pruebas automatizadas
+Versión	Límite predeterminado
+1.0	10 pedidos
+2.0	20 pedidos
 
-Se utilizaron pruebas unitarias con la biblioteca unittest de Python.
+La variable LIMITE_PEDIDOS permite personalizar el límite y tiene prioridad sobre el valor predeterminado.
 
-Comando para ejecutar las pruebas localmente:
+Variables utilizadas:
+
+APP_VERSION: identifica la versión de la aplicación.
+APP_ENV: identifica el entorno de ejecución.
+LIMITE_PEDIDOS: establece el límite personalizado.
+MAINTENANCE_MODE: controla el modo de mantenimiento.
+PORT: establece el puerto de escucha.
+
+El modo de mantenimiento se mantiene desactivado.
+
+Endpoints
+Ruta	Función
+/	Información de la aplicación
+/salud	Comprueba el estado del servicio
+/pedidos/limite	Consulta el límite de pedidos
+3. Archivos de configuración
+Dockerfile: define la imagen Python 3.12, parametriza APP_VERSION, establece el puerto 8080 y ejecuta la aplicación con un usuario no privilegiado.
+.dockerignore: evita incorporar archivos y directorios innecesarios al contexto de construcción.
+.github/workflows/docker-image.yml: automatiza las pruebas unitarias, construcción, validación HTTP y publicación de imágenes en GitHub Container Registry (GHCR).
+
+Las imágenes se identifican mediante etiquetas de versión y SHA del commit. La publicación utiliza GITHUB_TOKEN, sin almacenar credenciales personales en el repositorio.
+
+4. Pruebas realizadas
+
+Se ejecutaron las pruebas unitarias mediante:
 
 powershell
 python -m unittest discover -s tests -v
 
 
-Las pruebas verifican el comportamiento de la aplicación y las condiciones de respuesta.
+Resultado: 7 pruebas aprobadas, 0 errores.
 
-4. Pipeline de GitHub Actions
+También se verificaron los límites:
 
-Se actualizó el workflow .github/workflows/ci.yml para automatizar las siguientes actividades:
+Configuración	Resultado
+APP_VERSION=1.0	10 pedidos
+APP_VERSION=2.0	20 pedidos
+APP_VERSION=2.0 y LIMITE_PEDIDOS=5	5 pedidos
 
-Validación de infraestructura mediante Bicep.
-Ejecución de pruebas unitarias de Python.
-Generación del artefacto de la aplicación comprobada.
-Recuperación del mismo artefacto en un job posterior.
-Ejecución de la aplicación recuperada.
-Comprobación de la ruta /salud, verificando HTTP 200 y estado activo.
-Control de entrega mediante dependencias entre jobs (needs).
+Se validaron los endpoints /salud y /pedidos/limite mediante solicitudes HTTP.
 
-Se incorporó workflow_dispatch para permitir ejecuciones manuales desde la rama main.
+5. Publicación en GHCR
 
-5. Evidencia de las ejecuciones
-Escenario 1: Mantenimiento activado
+Repositorio de imágenes:
 
-Configuración: MAINTENANCE_MODE=true.
+ghcr.io/evelynneny/valencia_evelyn_tarea3
 
-Resultado esperado:
+Imagen	Etiqueta	Digest SHA-256
+Versión 1.0	1.0	sha256:bce0b4aa533029bb0e7bd96a572bd6e446aa51f539007ff93913d6ba7c6e7cf9
+Versión 2.0	2.0	sha256:9429ac4706323919def5fb6082fb1a30c4e25ab29dbc51f102b0b83994483d2c
 
-Las pruebas unitarias finalizan satisfactoriamente.
-La aplicación se recupera desde el artefacto generado.
-La comprobación de entrega recibe HTTP 503.
-El job de comprobación falla y bloquea la publicación posterior.
+Las imágenes fueron construidas, validadas y publicadas mediante GitHub Actions.
 
-Enlace a la ejecución: https://github.com/evelynNeny/Valencia_Evelyn_Tarea2/actions/runs/51160901345
+Ejecuciones de publicación:
 
-Escenario 2: Mantenimiento desactivado
+https://github.com/evelynNeny/Valencia_Evelyn_Tarea3/actions
 
-Configuración: MAINTENANCE_MODE=false.
+6. Ejecución de contenedores y recuperación
 
-Resultado:
+Se ejecutaron dos contenedores simultáneamente desde las imágenes publicadas en GHCR:
 
-Las pruebas unitarias finalizan satisfactoriamente.
-La aplicación se ejecuta desde el artefacto recuperado.
-La ruta /salud responde HTTP 200.
-El estado devuelto es activo.
-El pipeline finaliza satisfactoriamente.
+pedidos-dev: puerto 8081.
+pedidos-test: puerto 8082.
+Resultados antes y después del rollback
+Escenario	Desarrollo (dev)	Pruebas (test)
+Inicial	v2.0 – 5 pedidos	v2.0 – 20 pedidos
+Después del rollback	v2.0 – 5 pedidos	v1.0 – 10 pedidos
+Evidencias HTTP
 
-Enlace a la ejecución: https://github.com/evelynNeny/Valencia_Evelyn_Tarea2/actions/runs/51161210563
-
-6. Análisis del resultado
-
-Las pruebas unitarias pueden ser satisfactorias mientras la comprobación de entrega falla porque ambas validaciones tienen objetivos diferentes.
-
-Las pruebas unitarias comprueban funciones y comportamientos individuales del código. En cambio, la comprobación de entrega ejecuta la aplicación recuperada desde el artefacto y verifica que esté disponible para recibir pedidos.
-
-Cuando MAINTENANCE_MODE=true, la aplicación responde HTTP 503. Por esta razón, aunque las pruebas unitarias sean satisfactorias, la entrega queda bloqueada.
-
-Cuando MAINTENANCE_MODE=false, la aplicación responde HTTP 200 con estado activo, permitiendo superar la comprobación de entrega.
-
-7. Control de entrega y laboratorio AZ-400
-
-La dependencia entre los jobs mediante needs funciona como una condición de control o release gate.
-
-Este mecanismo impide avanzar con la publicación cuando las validaciones anteriores no son satisfactorias.
-
-Este ejercicio tiene un alcance académico y de laboratorio. No realiza un despliegue en Azure ni sustituye los procesos de aprobación humana.
-
-8. Estado final
-
-El modo de mantenimiento queda desactivado mediante:
+Desarrollo:
 
 text
-MAINTENANCE_MODE=false
+GET http://localhost:8081/pedidos/limite
+
+version: 2.0
+entorno: dev
+limite_pedidos: 5
 
 
-El pipeline queda preparado para continuar con las siguientes actividades del proyecto.
+Pruebas, antes de la recuperación:
+
+text
+GET http://localhost:8082/pedidos/limite
+
+version: 2.0
+entorno: test
+limite_pedidos: 20
+
+
+Pruebas, después de la recuperación:
+
+text
+GET http://localhost:8082/pedidos/limite
+
+version: 1.0
+entorno: test
+limite_pedidos: 10
+
+Procedimiento de rollback
+
+Para recuperar la versión anterior de pruebas se ejecutó:
+
+powershell
+docker rm -f pedidos-test
+
+powershell
+docker run -d --name pedidos-test -p 8082:8080 -e APP_ENV=test -e MAINTENANCE_MODE=false ghcr.io/evelynneny/valencia_evelyn_tarea3:1.0
+
+
+Posteriormente se verificaron ambos entornos mediante solicitudes HTTP.
+
+El contenedor pedidos-dev permaneció en la versión 2.0 con su límite personalizado de 5 pedidos.
+
+No fue necesario reconstruir la imagen ni modificar el contenedor de desarrollo.
+
+Limitación del rollback
+
+La recuperación de la imagen restaura la versión anterior de la aplicación, pero no revierte automáticamente cambios en bases de datos, estructuras o datos persistentes. Estos cambios requieren estrategias independientes de migración y recuperación.
+
+7. Conclusión
+
+Se implementó satisfactoriamente la parametrización de versiones mediante Docker, la automatización de pruebas y publicación en GHCR y la ejecución simultánea de diferentes entornos.
+
+Se comprobó que la variable LIMITE_PEDIDOS permite personalizar los límites sin construir imágenes independientes para cada entorno.
+
+Finalmente, se demostró la recuperación de la versión 1.0 exclusivamente en el entorno de pruebas, manteniendo desarrollo en la versión 2.0.
+
+8. Repositorio
+
+https://github.com/evelynNeny/Valencia_Evelyn_Tarea3
