@@ -1,0 +1,135 @@
+
+name: Build, test and publish Docker images
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build, validate and publish
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IMAGE=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
+          SHORT_SHA="${COMMIT_SHA::7}"
+
+          for VERSION in 1.0 2.0; do
+
+            if [ "$VERSION" = "1.0" ]; then
+              EXPECTED=10
+            else
+              EXPECTED=20
+            fi
+
+            echo "Building version $VERSION"
+
+            docker build \
+              --build-arg APP_VERSION="$VERSION" \
+              -t portal-pedidos:"$VERSION" .
+
+            echo "Starting container for validation"
+
+            docker run -d \
+              --name pedidos-check \
+              -p 127.0.0.1:18080:8080 \
+              -e MAINTENANCE_MODE=false \
+              portal-pedidos:"$VERSION"
+
+            cleanup() {
+              docker rm -f pedidos-check >/dev/null 2>&1 || true
+            }
+            trap cleanup EXIT
+
+            READY=0
+            for i in $(seq 1 20); do
+              if curl -fsS http://localhost:18080/salud >/dev/null; then
+                READY=1
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$READY" -ne 1 ]; then
+              echo "Health endpoint failed"
+              docker logs pedidos-check
+              exit 1
+            fi
+
+            curl -fsS http://localhost:18080/salud
+
+            RESPONSE=$(curl -fsS \
+              http://localhost:18080/pedidos/limite)
+
+            echo "$RESPONSE"
+
+            ACTUAL=$(echo "$RESPONSE" | python -c \
+              "import json,sys; print(json.load(sys.stdin)['limite_pedidos'])")
+
+            if [ "$ACTUAL" != "$EXPECTED" ]; then
+              echo "Expected $EXPECTED but received $ACTUAL"
+              exit 1
+            fi
+
+            echo "Version $VERSION validated successfully"
+
+            cleanup
+            trap - EXIT
+
+            if [ "$EVENT_NAME" != "pull_request" ]; then
+
+              docker tag portal-pedidos:"$VERSION" \
+                "$IMAGE:$VERSION"
+
+              docker tag portal-pedidos:"$VERSION" \
+                "$IMAGE:$VERSION-$SHORT_SHA"
+
+              docker push "$IMAGE:$VERSION"
+              docker push "$IMAGE:$VERSION-$SHORT_SHA"
+
+              echo "Published $IMAGE:$VERSION"
+              echo "Published $IMAGE:$VERSION-$SHORT_SHA"
+
+              docker buildx imagetools inspect "$IMAGE:$VERSION"
+            fi
+
+          done
